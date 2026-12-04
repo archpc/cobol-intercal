@@ -1,0 +1,5 @@
+/ic
+/icinterp
+*.o
+*.so
+tests/tmp/

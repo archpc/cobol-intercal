@@ -1,0 +1,4 @@
+DO :1 <- #30
+DO .1 <- :1~#21
+DO READ OUT .1
+PLEASE GIVE UP

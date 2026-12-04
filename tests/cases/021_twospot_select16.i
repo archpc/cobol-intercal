@@ -1,0 +1,4 @@
+DO :1 <- #65535$#0
+DO .1 <- :1~#21
+DO READ OUT .1
+PLEASE DO GIVE UP

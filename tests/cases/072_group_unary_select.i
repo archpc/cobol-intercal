@@ -1,0 +1,3 @@
+DO .1 <- '&#255 $ #0'
+PLEASE DO READ OUT .1
+DO GIVE UP

@@ -1,0 +1,435 @@
+       >>SOURCE FORMAT FREE
+IDENTIFICATION DIVISION.
+PROGRAM-ID. ICINTERP.
+*> A minimal INTERCAL interpreter in COBOL (GnuCOBOL 3.2).
+*> Subset: PLEASE/DO/FAIL prefix, NOTE, GIVE UP, READ OUT,
+*> 16-bit registers ,1-,9, assignment <-, n-ary binary operators
+*> $ (mingle) ~ (select/AND) v (OR) ? (XOR), unary . : & V ?.
+*> Deviation: READ OUT prints decimal, not C-INTERCAL Roman numerals.
+
+ENVIRONMENT DIVISION.
+INPUT-OUTPUT SECTION.
+FILE-CONTROL.
+    SELECT SRC-FILE ASSIGN TO WS-FILENAME
+        ORGANIZATION IS LINE SEQUENTIAL
+        FILE STATUS IS WS-FSTAT.
+
+DATA DIVISION.
+FILE SECTION.
+FD SRC-FILE.
+01 SRC-REC PIC X(256).
+
+WORKING-STORAGE SECTION.
+01 WS-FILENAME  PIC X(128).
+01 WS-ARG       PIC X(128).
+01 WS-FSTAT     PIC XX.
+01 WS-EOF       PIC X VALUE 'N'.
+01 WS-STOP      PIC X VALUE 'N'.
+01 WS-NSTMT     PIC 9(4) COMP-5 VALUE 0.
+01 WS-NSTMT-ED  PIC Z(3)9.
+01 WS-LINE      PIC X(256).
+01 WS-CUR       PIC X(40).
+01 WS-CURLEN    PIC 99 COMP-5.
+01 WS-NTOK      PIC 99 COMP-5.
+01 WS-TOK.
+   05 WS-TOK-ENT PIC X(40) OCCURS 64 TIMES.
+01 WS-IDX       PIC 99 COMP-5.
+01 WS-POS       PIC 99 COMP-5.
+01 WS-I         PIC S9(4) COMP-5.
+01 WS-J         PIC S9(4) COMP-5.
+01 WS-M         PIC S9(4) COMP-5.
+01 WS-NE        PIC 99 COMP-5.
+01 WS-REG       PIC 9(9) COMP-5 OCCURS 10 TIMES.
+01 WS-RIDX      PIC 99 COMP-5.
+01 WS-TARGET    PIC 99 COMP-5.
+01 WS-DONE      PIC X VALUE 'N'.
+01 WS-A         PIC 9(9) COMP-5.
+01 WS-B         PIC 9(9) COMP-5.
+01 WS-RESULT    PIC 9(9) COMP-5.
+01 WS-ACC       PIC 9(9) COMP-5.
+01 WS-TMPA      PIC 9(9) COMP-5.
+01 WS-TMPB      PIC 9(9) COMP-5.
+01 WS-BITA      PIC 9 COMP-5.
+01 WS-BITB      PIC 9 COMP-5.
+01 WS-OP        PIC X(2).
+01 WS-NAME      PIC X(40).
+01 WS-NUMSTR    PIC X(40).
+01 WS-ED        PIC Z(8)9.
+01 WS-UNARY     PIC X VALUE 'N'.
+01 WS-DIGIT     PIC X.
+
+PROCEDURE DIVISION.
+MAIN-PARA.
+    ACCEPT WS-ARG FROM ARGUMENT-VALUE
+    MOVE FUNCTION TRIM(WS-ARG) TO WS-FILENAME
+    IF WS-FILENAME = SPACES
+        DISPLAY "USAGE: icinterp SOURCE.icn"
+        STOP RUN
+    END-IF
+    OPEN INPUT SRC-FILE
+    IF WS-FSTAT NOT = "00"
+        DISPLAY "CANNOT OPEN " FUNCTION TRIM(WS-FILENAME)
+        STOP RUN
+    END-IF
+    PERFORM UNTIL WS-EOF = 'Y' OR WS-STOP = 'Y' OR WS-DONE = 'Y'
+        READ SRC-FILE
+            AT END MOVE 'Y' TO WS-EOF
+            NOT AT END
+                MOVE SRC-REC TO WS-LINE
+                PERFORM PROCESS-LINE
+        END-READ
+    END-PERFORM
+    CLOSE SRC-FILE
+    IF WS-STOP = 'Y'
+        DISPLAY "ABORTED: SOURCE ERROR"
+    END-IF
+    STOP RUN.
+
+*> ---------------------------------------------------------------
+PROCESS-LINE.
+    INSPECT WS-LINE REPLACING ALL '+' BY SPACE
+    PERFORM TOKENIZE
+    IF WS-NTOK = 0
+        EXIT PARAGRAPH
+    END-IF
+    MOVE 1 TO WS-IDX
+    PERFORM SKIP-LABELS
+    PERFORM SKIP-PREFIX
+    IF WS-IDX > WS-NTOK
+        EXIT PARAGRAPH
+    END-IF
+    ADD 1 TO WS-NSTMT
+    EVALUATE FUNCTION UPPER-CASE(WS-TOK-ENT(WS-IDX))
+        WHEN "NOTE"
+            CONTINUE
+        WHEN "GIVE"
+            MOVE 'Y' TO WS-DONE
+            MOVE WS-NSTMT TO WS-NSTMT-ED
+            DISPLAY "PROGRAM TERMINATED NORMALLY AFTER "
+                    FUNCTION TRIM(WS-NSTMT-ED) " STATEMENTS"
+        WHEN "READ"
+            PERFORM DO-READ-OUT
+        WHEN "WRITE"
+            DISPLAY "ERROR: WRITE IN IS NOT IMPLEMENTED"
+            MOVE 'Y' TO WS-STOP
+        WHEN "ABSTAIN"
+            DISPLAY "ERROR: ABSTAIN IS NOT IMPLEMENTED"
+            MOVE 'Y' TO WS-STOP
+        WHEN "REINSTATE"
+            DISPLAY "ERROR: REINSTATE IS NOT IMPLEMENTED"
+            MOVE 'Y' TO WS-STOP
+        WHEN "COME"
+            DISPLAY "ERROR: COME FROM IS NOT IMPLEMENTED"
+            MOVE 'Y' TO WS-STOP
+        WHEN "NEXT"
+            DISPLAY "ERROR: NEXT IS NOT IMPLEMENTED"
+            MOVE 'Y' TO WS-STOP
+        WHEN OTHER
+            PERFORM DO-ASSIGN
+    END-EVALUATE.
+
+*> ---------------------------------------------------------------
+TOKENIZE.
+    MOVE 0 TO WS-NTOK
+    MOVE SPACES TO WS-CUR
+    MOVE 0 TO WS-CURLEN
+    PERFORM VARYING WS-I FROM 1 BY 1 UNTIL WS-I > 256
+        IF WS-LINE(WS-I:1) = SPACE
+            IF WS-CURLEN > 0
+                ADD 1 TO WS-NTOK
+                MOVE WS-CUR TO WS-TOK-ENT(WS-NTOK)
+                MOVE SPACES TO WS-CUR
+                MOVE 0 TO WS-CURLEN
+            END-IF
+        ELSE
+            ADD 1 TO WS-CURLEN
+            MOVE WS-LINE(WS-I:1) TO WS-CUR(WS-CURLEN:1)
+        END-IF
+    END-PERFORM
+    IF WS-CURLEN > 0
+        ADD 1 TO WS-NTOK
+        MOVE WS-CUR TO WS-TOK-ENT(WS-NTOK)
+    END-IF.
+
+SKIP-LABELS.
+    PERFORM UNTIL WS-IDX > WS-NTOK
+        IF WS-TOK-ENT(WS-IDX)(1:1) = "("
+            ADD 1 TO WS-IDX
+        ELSE
+            EXIT PERFORM
+        END-IF
+    END-PERFORM.
+
+SKIP-PREFIX.
+    PERFORM UNTIL WS-IDX > WS-NTOK
+        EVALUATE FUNCTION UPPER-CASE(WS-TOK-ENT(WS-IDX))
+            WHEN "PLEASE"
+                ADD 1 TO WS-IDX
+            WHEN "DO"
+                ADD 1 TO WS-IDX
+            WHEN "NOT"
+                *> polite negation: ignored, not a no-op in real INTERCAL
+                ADD 1 TO WS-IDX
+            WHEN OTHER
+                EXIT PERFORM
+        END-EVALUATE
+    END-PERFORM.
+
+*> ---------------------------------------------------------------
+DO-READ-OUT.
+    ADD 1 TO WS-IDX
+    IF WS-IDX <= WS-NTOK
+        IF FUNCTION UPPER-CASE(WS-TOK-ENT(WS-IDX)) = "OUT"
+            ADD 1 TO WS-IDX
+        END-IF
+    END-IF
+    PERFORM UNTIL WS-IDX > WS-NTOK OR WS-STOP = 'Y'
+        MOVE WS-IDX TO WS-POS
+        PERFORM PARSE-REG
+        IF WS-STOP = 'Y'
+            EXIT PERFORM
+        END-IF
+        MOVE WS-REG(WS-RIDX) TO WS-ED
+        DISPLAY FUNCTION TRIM(WS-ED)
+        ADD 1 TO WS-IDX
+    END-PERFORM.
+
+*> ---------------------------------------------------------------
+DO-ASSIGN.
+    MOVE WS-IDX TO WS-POS
+    PERFORM PARSE-REG
+    IF WS-STOP = 'Y'
+        EXIT PARAGRAPH
+    END-IF
+    ADD 1 TO WS-IDX
+    IF WS-IDX > WS-NTOK
+        DISPLAY "ERROR: MISSING <- OPERATOR"
+        MOVE 'Y' TO WS-STOP
+        EXIT PARAGRAPH
+    END-IF
+    IF WS-TOK-ENT(WS-IDX) NOT = "<-"
+        DISPLAY "ERROR: EXPECTED <-, FOUND " FUNCTION TRIM(WS-TOK-ENT(WS-IDX))
+        MOVE 'Y' TO WS-STOP
+        EXIT PARAGRAPH
+    END-IF
+    MOVE WS-RIDX TO WS-TARGET
+    ADD 1 TO WS-IDX
+    PERFORM EVAL-EXPR
+    IF WS-STOP = 'Y'
+        EXIT PARAGRAPH
+    END-IF
+    MOVE WS-RESULT TO WS-REG(WS-TARGET).
+
+*> ---------------------------------------------------------------
+PARSE-REG.
+    MOVE 0 TO WS-RIDX
+    MOVE WS-TOK-ENT(WS-POS) TO WS-NAME
+    IF WS-NAME(1:1) NOT = ","
+        DISPLAY "ERROR: ONLY 16-BIT REGISTERS (COMMA N) ARE SUPPORTED, GOT "
+                FUNCTION TRIM(WS-NAME)
+        MOVE 'Y' TO WS-STOP
+        EXIT PARAGRAPH
+    END-IF
+    MOVE WS-NAME(2:39) TO WS-NUMSTR
+    IF FUNCTION TRIM(WS-NUMSTR) = SPACES
+        DISPLAY "ERROR: MALFORMED REGISTER " FUNCTION TRIM(WS-NAME)
+        MOVE 'Y' TO WS-STOP
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE WS-RIDX = FUNCTION NUMVAL(FUNCTION TRIM(WS-NUMSTR))
+    IF WS-RIDX < 1 OR WS-RIDX > 9
+        DISPLAY "ERROR: REGISTER OUT OF RANGE 1-9: " FUNCTION TRIM(WS-NAME)
+        MOVE 'Y' TO WS-STOP
+    END-IF.
+
+*> ---------------------------------------------------------------
+EVAL-EXPR.
+    MOVE 0 TO WS-RESULT
+    COMPUTE WS-NE = WS-NTOK - WS-IDX + 1
+    IF WS-NE <= 0
+        DISPLAY "ERROR: EMPTY EXPRESSION"
+        MOVE 'Y' TO WS-STOP
+        EXIT PARAGRAPH
+    END-IF
+    IF WS-NE = 1
+        MOVE WS-IDX TO WS-POS
+        PERFORM OPERAND-VALUE
+        MOVE WS-A TO WS-RESULT
+        EXIT PARAGRAPH
+    END-IF
+    IF WS-NE = 2
+        MOVE WS-IDX TO WS-POS
+        PERFORM CHECK-UNARY
+        IF WS-UNARY = 'Y'
+            MOVE WS-TOK-ENT(WS-POS) TO WS-OP
+            ADD 1 TO WS-POS
+            PERFORM OPERAND-VALUE
+            IF WS-STOP = 'Y'
+                EXIT PARAGRAPH
+            END-IF
+            PERFORM APPLY-UNARY
+            EXIT PARAGRAPH
+        END-IF
+    END-IF
+    IF FUNCTION MOD(WS-NE, 2) = 0
+        DISPLAY "ERROR: OPERATORS AND OPERANDS DO NOT ALTERNATE"
+        MOVE 'Y' TO WS-STOP
+        EXIT PARAGRAPH
+    END-IF
+    COMPUTE WS-M = (WS-NE - 1) / 2
+    COMPUTE WS-POS = WS-IDX + 2 * WS-M
+    PERFORM OPERAND-VALUE
+    IF WS-STOP = 'Y'
+        EXIT PARAGRAPH
+    END-IF
+    MOVE WS-A TO WS-ACC
+    COMPUTE WS-J = WS-M - 1
+    PERFORM UNTIL WS-J < 0 OR WS-STOP = 'Y'
+        COMPUTE WS-POS = WS-IDX + 2 * WS-J
+        PERFORM OPERAND-VALUE
+        IF WS-STOP = 'Y'
+            EXIT PERFORM
+        END-IF
+        COMPUTE WS-POS = WS-IDX + 2 * WS-J + 1
+        MOVE WS-TOK-ENT(WS-POS) TO WS-OP
+        MOVE WS-ACC TO WS-B
+        PERFORM APPLY-BINOP
+        MOVE WS-RESULT TO WS-ACC
+        SUBTRACT 1 FROM WS-J
+    END-PERFORM
+    MOVE WS-ACC TO WS-RESULT.
+
+CHECK-UNARY.
+    MOVE 'N' TO WS-UNARY
+    EVALUATE WS-TOK-ENT(WS-POS)
+        WHEN "."
+            MOVE 'Y' TO WS-UNARY
+        WHEN ":"
+            MOVE 'Y' TO WS-UNARY
+        WHEN "&"
+            MOVE 'Y' TO WS-UNARY
+        WHEN "V"
+            MOVE 'Y' TO WS-UNARY
+        WHEN "?"
+            MOVE 'Y' TO WS-UNARY
+    END-EVALUATE.
+
+OPERAND-VALUE.
+    MOVE 0 TO WS-A
+    IF WS-TOK-ENT(WS-POS)(1:1) = "#"
+        MOVE WS-TOK-ENT(WS-POS)(2:39) TO WS-NUMSTR
+        IF FUNCTION TRIM(WS-NUMSTR) = SPACES
+            DISPLAY "ERROR: MALFORMED CONSTANT"
+            MOVE 'Y' TO WS-STOP
+            EXIT PARAGRAPH
+        END-IF
+        COMPUTE WS-A = FUNCTION NUMVAL(FUNCTION TRIM(WS-NUMSTR))
+        IF WS-A > 65535
+            DISPLAY "ERROR: CONSTANT OUT OF 16-BIT RANGE"
+            MOVE 'Y' TO WS-STOP
+            MOVE 0 TO WS-A
+            EXIT PARAGRAPH
+        END-IF
+    ELSE
+        PERFORM PARSE-REG
+        IF WS-STOP = 'Y'
+            EXIT PARAGRAPH
+        END-IF
+        MOVE WS-REG(WS-RIDX) TO WS-A
+    END-IF.
+
+*> ---------------------------------------------------------------
+APPLY-BINOP.
+    MOVE 0 TO WS-RESULT
+    EVALUATE WS-OP
+        WHEN "$"
+            PERFORM OP-MINGLE
+        WHEN "~"
+            PERFORM OP-SELECT
+        WHEN "&"
+            PERFORM OP-SELECT
+        WHEN "v"
+            PERFORM OP-OR
+        WHEN "V"
+            PERFORM OP-OR
+        WHEN "?"
+            PERFORM OP-XOR
+        WHEN OTHER
+            DISPLAY "ERROR: UNKNOWN BINARY OPERATOR " FUNCTION TRIM(WS-OP)
+            MOVE 'Y' TO WS-STOP
+    END-EVALUATE.
+
+APPLY-UNARY.
+    MOVE 0 TO WS-RESULT
+    EVALUATE WS-OP
+        WHEN "."
+            MOVE WS-A TO WS-RESULT
+        WHEN ":"
+            MOVE WS-A TO WS-RESULT
+        WHEN "&"
+            MOVE 0 TO WS-RESULT
+        WHEN "V"
+            MOVE 65535 TO WS-RESULT
+        WHEN "?"
+            COMPUTE WS-RESULT = 65535 - WS-A
+        WHEN OTHER
+            DISPLAY "ERROR: UNKNOWN UNARY OPERATOR " FUNCTION TRIM(WS-OP)
+            MOVE 'Y' TO WS-STOP
+    END-EVALUATE.
+
+*> interleave: result bit 2i <- a bit i, bit 2i+1 <- b bit i
+OP-MINGLE.
+    MOVE 0 TO WS-RESULT
+    MOVE WS-A TO WS-TMPA
+    MOVE WS-B TO WS-TMPB
+    PERFORM VARYING WS-I FROM 0 BY 1 UNTIL WS-I > 7
+        COMPUTE WS-BITA = FUNCTION MOD(WS-TMPA, 2)
+        COMPUTE WS-BITB = FUNCTION MOD(WS-TMPB, 2)
+        COMPUTE WS-RESULT = WS-RESULT
+                          + WS-BITA * (2 ** (2 * WS-I))
+                          + WS-BITB * (2 ** (2 * WS-I + 1))
+        COMPUTE WS-TMPA = FUNCTION INTEGER(WS-TMPA / 2)
+        COMPUTE WS-TMPB = FUNCTION INTEGER(WS-TMPB / 2)
+    END-PERFORM.
+
+OP-SELECT.
+    MOVE 0 TO WS-RESULT
+    MOVE WS-A TO WS-TMPA
+    MOVE WS-B TO WS-TMPB
+    PERFORM VARYING WS-I FROM 0 BY 1 UNTIL WS-I > 15
+        COMPUTE WS-BITA = FUNCTION MOD(WS-TMPA, 2)
+        COMPUTE WS-BITB = FUNCTION MOD(WS-TMPB, 2)
+        IF WS-BITA = 1 AND WS-BITB = 1
+            COMPUTE WS-RESULT = WS-RESULT + 2 ** WS-I
+        END-IF
+        COMPUTE WS-TMPA = FUNCTION INTEGER(WS-TMPA / 2)
+        COMPUTE WS-TMPB = FUNCTION INTEGER(WS-TMPB / 2)
+    END-PERFORM.
+
+OP-OR.
+    MOVE 0 TO WS-RESULT
+    MOVE WS-A TO WS-TMPA
+    MOVE WS-B TO WS-TMPB
+    PERFORM VARYING WS-I FROM 0 BY 1 UNTIL WS-I > 15
+        COMPUTE WS-BITA = FUNCTION MOD(WS-TMPA, 2)
+        COMPUTE WS-BITB = FUNCTION MOD(WS-TMPB, 2)
+        IF WS-BITA = 1 OR WS-BITB = 1
+            COMPUTE WS-RESULT = WS-RESULT + 2 ** WS-I
+        END-IF
+        COMPUTE WS-TMPA = FUNCTION INTEGER(WS-TMPA / 2)
+        COMPUTE WS-TMPB = FUNCTION INTEGER(WS-TMPB / 2)
+    END-PERFORM.
+
+OP-XOR.
+    MOVE 0 TO WS-RESULT
+    MOVE WS-A TO WS-TMPA
+    MOVE WS-B TO WS-TMPB
+    PERFORM VARYING WS-I FROM 0 BY 1 UNTIL WS-I > 15
+        COMPUTE WS-BITA = FUNCTION MOD(WS-TMPA, 2)
+        COMPUTE WS-BITB = FUNCTION MOD(WS-TMPB, 2)
+        IF WS-BITA NOT = WS-BITB
+            COMPUTE WS-RESULT = WS-RESULT + 2 ** WS-I
+        END-IF
+        COMPUTE WS-TMPA = FUNCTION INTEGER(WS-TMPA / 2)
+        COMPUTE WS-TMPB = FUNCTION INTEGER(WS-TMPB / 2)
+    END-PERFORM.

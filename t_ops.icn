@@ -1,0 +1,10 @@
+PLEASE NOTE N-ARY RIGHT-ASSOCIATIVE MINGLE AND UNARY OR
+DO ,1 <- #4
+DO ,2 <- #3
+DO ,3 <- #2
+DO ,4 <- ,1 $ ,2 $ ,3
+PLEASE DO ,5 <- V ,1
+DO ,6 <- . ,1
+DO ,7 <- & ,1
+PLEASE READ OUT ,4 + ,5 + ,6 + ,7
+PLEASE GIVE UP

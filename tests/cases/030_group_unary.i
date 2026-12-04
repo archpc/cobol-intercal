@@ -1,0 +1,4 @@
+DO .1 <- #26
+DO .2 <- '&.1'
+DO READ OUT .2
+PLEASE DO GIVE UP

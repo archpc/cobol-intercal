@@ -1,0 +1,4 @@
+DO :1 <- #65535$#0
+DO :2 <- "V:1"
+DO READ OUT :2
+PLEASE DO GIVE UP
